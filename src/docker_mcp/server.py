@@ -1,11 +1,16 @@
+import argparse
 import asyncio
+import os
 import signal
 import sys
-from typing import List, Dict, Any
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict, List
+
+import mcp.server.stdio
 import mcp.types as types
 from mcp.server import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
-import mcp.server.stdio
+
 from .handlers import DockerHandlers
 
 server = Server("docker-mcp")
@@ -167,23 +172,80 @@ async def handle_call_tool(name: str, arguments: Dict[str, Any] | None) -> List[
         return [types.TextContent(type="text", text=f"Error: {str(e)} | Arguments: {arguments}")]
 
 
-async def main():
-    signal.signal(signal.SIGINT, handle_shutdown)
-    signal.signal(signal.SIGTERM, handle_shutdown)
+def _init_options() -> InitializationOptions:
+    return InitializationOptions(
+        server_name="docker-mcp",
+        server_version="0.1.0",
+        capabilities=server.get_capabilities(
+            notification_options=NotificationOptions(),
+            experimental_capabilities={},
+        ),
+    )
 
-    async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
-        await server.run(
-            read_stream,
-            write_stream,
-            InitializationOptions(
-                server_name="docker-mcp",
-                server_version="0.1.0",
-                capabilities=server.get_capabilities(
-                    notification_options=NotificationOptions(),
-                    experimental_capabilities={},
-                ),
-            ),
-        )
+
+def _create_starlette_app():
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Mount, Route
+
+    session_manager = StreamableHTTPSessionManager(
+        app=server,
+        event_store=None,
+        json_response=False,
+        stateless=True,
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        async with session_manager.run():
+            yield
+
+    async def health(request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok"})
+
+    return Starlette(
+        lifespan=lifespan,
+        routes=[
+            Route("/health", endpoint=health),
+            Mount("/mcp", app=session_manager.handle_request),
+        ],
+    )
+
+
+async def main():
+    parser = argparse.ArgumentParser(description="docker-mcp: Docker MCP server")
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "http"],
+        default=os.environ.get("DOCKER_MCP_TRANSPORT", "stdio"),
+        help="Transport mode: stdio (default) or http",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("DOCKER_MCP_PORT", "8080")),
+        help="HTTP port (default: 8080, only used with --transport http)",
+    )
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("DOCKER_MCP_HOST", "0.0.0.0"),
+        help="HTTP host (default: 0.0.0.0, only used with --transport http)",
+    )
+    args = parser.parse_args()
+
+    if args.transport == "http":
+        import uvicorn
+        app = _create_starlette_app()
+        config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
+        srv = uvicorn.Server(config)
+        await srv.serve()
+    else:
+        signal.signal(signal.SIGINT, handle_shutdown)
+        signal.signal(signal.SIGTERM, handle_shutdown)
+        async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
+            await server.run(read_stream, write_stream, _init_options())
 
 
 def handle_shutdown(signum, frame):
