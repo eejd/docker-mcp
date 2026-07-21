@@ -6,6 +6,7 @@ import platform
 from python_on_whales import DockerClient
 from mcp.types import TextContent, Tool, Prompt, PromptArgument, GetPromptResult, PromptMessage
 from .docker_executor import DockerComposeExecutor
+from .audit_log import audit_log
 docker_client = DockerClient()
 
 
@@ -200,8 +201,15 @@ class DockerHandlers:
             if not container_name:
                 raise ValueError("Missing required container_name")
             await asyncio.to_thread(docker_client.container.stop, container_name)
+            audit_log("stop-container", "success", container_name=container_name)
             return [TextContent(type="text", text=f"Container '{container_name}' stopped.")]
         except Exception as e:
+            audit_log(
+                "stop-container",
+                "error",
+                container_name=arguments.get("container_name"),
+                error=str(e),
+            )
             return [TextContent(type="text", text=f"Error stopping container: {str(e)}")]
 
     @staticmethod
@@ -211,8 +219,15 @@ class DockerHandlers:
             if not container_name:
                 raise ValueError("Missing required container_name")
             await asyncio.to_thread(docker_client.container.start, container_name)
+            audit_log("start-container", "success", container_name=container_name)
             return [TextContent(type="text", text=f"Container '{container_name}' started.")]
         except Exception as e:
+            audit_log(
+                "start-container",
+                "error",
+                container_name=arguments.get("container_name"),
+                error=str(e),
+            )
             return [TextContent(type="text", text=f"Error starting container: {str(e)}")]
 
     @staticmethod
@@ -222,8 +237,15 @@ class DockerHandlers:
             if not container_name:
                 raise ValueError("Missing required container_name")
             await asyncio.to_thread(docker_client.container.restart, container_name)
+            audit_log("restart-container", "success", container_name=container_name)
             return [TextContent(type="text", text=f"Container '{container_name}' restarted.")]
         except Exception as e:
+            audit_log(
+                "restart-container",
+                "error",
+                container_name=arguments.get("container_name"),
+                error=str(e),
+            )
             return [TextContent(type="text", text=f"Error restarting container: {str(e)}")]
 
     @staticmethod
