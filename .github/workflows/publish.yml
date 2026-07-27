@@ -11,9 +11,10 @@ permissions:
 
 jobs:
   build-and-push:
-    # Native arm64 runner: this host's Colima VM runs linux/arm64 with no QEMU/binfmt
-    # handlers installed (emulation is prohibited there — agent-services-hive#341), so
-    # the published image must be linux/arm64 built natively, not amd64-then-emulated.
+    # Native arm64 runner: the consuming production host (agent-services-hive's
+    # Colima VM) runs linux/arm64 with no QEMU/binfmt handlers installed
+    # (emulation is prohibited there — agent-services-hive#341), so the
+    # published image must be linux/arm64 built natively, not amd64-then-emulated.
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
